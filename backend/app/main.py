@@ -33,12 +33,17 @@ def health_check():
     api_key_configured = bool(
         settings.gemini_api_key and settings.gemini_api_key != "your_gemini_api_key_here"
     )
+    storage_mode = (
+        "supabase_postgres"
+        if settings.database_url.strip()
+        else ("ephemeral_tmp" if settings.is_vercel else "local_disk")
+    )
     return {
         "status": "ok",
         "model": settings.gemini_model,
         "embedding_model": settings.embedding_model,
         "api_key_configured": api_key_configured,
-        "storage_mode": "ephemeral_tmp" if settings.is_vercel else "local_disk",
+        "storage_mode": storage_mode,
     }
 
 

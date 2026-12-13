@@ -43,10 +43,11 @@ This repo includes `api/index.py`, `vercel.json`, and root `requirements.txt` fo
 1. Push this repository to GitHub (or use the Vercel CLI: `npm i -g vercel && vercel`).
 2. In your Vercel project settings (**Settings → Environment Variables**), add:
    - `GEMINI_API_KEY` = your Gemini API key
+   - `DATABASE_URL` = your **Supabase Session Pooler** Postgres URI (found in Supabase Dashboard → **Connect → Connection string → Session pooler**, e.g. `Supabase Session Pooler URI`)
    - *(Optional)* `GEMINI_MODEL` = `gemini-3.5-flash-lite`
    - *(Optional)* `EMBEDDING_MODEL` = `gemini-embedding-001`
-3. Deploy!
+3. Deploy! The `videos` table is created automatically on first request.
 
-> **Important Vercel Serverless Notes:**
-> - **Ephemeral storage:** Vercel serverless functions have a read-only filesystem except `/tmp`, so when `VERCEL=1` is detected, SQLite and notes are stored in `/tmp/second_brain/`. Data in `/tmp` resets when serverless instances recycle or redeploy. For permanent cloud persistence, connect a hosted database (e.g., Postgres/pgvector or Turso) in a future update.
+> **Important Notes:**
+> - **Supabase IPv4 on Vercel:** Use the **Session pooler** URI from Supabase (not the direct `db.<ref>.supabase.co` host, which is IPv6-only on free plans and won't connect from Vercel).
 > - **Upload limit:** Vercel enforces a 4.5 MB request body limit on serverless functions, so large local `.mp4` uploads won't fit—YouTube URLs, Meta AI text imports, and semantic search work normally.
