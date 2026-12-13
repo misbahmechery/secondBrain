@@ -43,6 +43,7 @@ This repo includes `api/index.py`, `vercel.json`, and root `requirements.txt` fo
 1. Push this repository to GitHub (or use the Vercel CLI: `npm i -g vercel && vercel`).
 2. In your Vercel project settings (**Settings → Environment Variables**), add:
    - `GEMINI_API_KEY` = your Gemini API key
+   - `APP_PASSWORD` = your app password (e.g., `314159`) to lock the site behind a password prompt
    - `DATABASE_URL` = your **Supabase Session Pooler** Postgres URI (found in Supabase Dashboard → **Connect → Connection string → Session pooler**, e.g. `Supabase Session Pooler URI`)
    - *(Optional)* `GEMINI_MODEL` = `gemini-3.5-flash-lite`
    - *(Optional)* `EMBEDDING_MODEL` = `gemini-embedding-001`

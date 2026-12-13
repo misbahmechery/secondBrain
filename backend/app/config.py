@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     embedding_model: str = "gemini-embedding-001"
     database_url: str = ""
+    app_password: str = ""
     max_upload_mb: int = 200
     is_vercel: bool = IS_VERCEL
     tmp_dir: Path = DATA_ROOT / "tmp"

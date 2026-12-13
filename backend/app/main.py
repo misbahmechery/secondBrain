@@ -1,12 +1,21 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel
 
 from app.config import settings
 from app.db.storage import init_db
 from app.routers.analyze import router as analyze_router
 from app.routers.library import router as library_router
+from app.services.auth import (
+    AUTH_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    create_session_token,
+    is_password_enabled,
+    verify_password,
+    verify_session_token,
+)
 
 
 @asynccontextmanager
@@ -26,6 +35,53 @@ init_db()
 
 app.include_router(analyze_router)
 app.include_router(library_router)
+
+
+class LoginRequest(BaseModel):
+    password: str
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") and not path.startswith("/api/auth/"):
+        if is_password_enabled():
+            token = request.cookies.get(AUTH_COOKIE_NAME, "")
+            if not verify_session_token(token):
+                return JSONResponse(status_code=401, content={"detail": "Authentication required."})
+    return await call_next(request)
+
+
+@app.post("/api/auth/login")
+def login(payload: LoginRequest, request: Request):
+    if not verify_password(payload.password):
+        return JSONResponse(status_code=401, content={"detail": "Incorrect password."})
+    token = create_session_token()
+    resp = JSONResponse(content={"authenticated": True})
+    is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    resp.set_cookie(
+        key=AUTH_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+    )
+    return resp
+
+
+@app.post("/api/auth/logout")
+def logout():
+    resp = JSONResponse(content={"authenticated": False})
+    resp.delete_cookie(key=AUTH_COOKIE_NAME)
+    return resp
+
+
+@app.get("/api/auth/status")
+def auth_status(request: Request):
+    enabled = is_password_enabled()
+    token = request.cookies.get(AUTH_COOKIE_NAME, "")
+    return {"password_enabled": enabled, "authenticated": verify_session_token(token)}
 
 
 @app.get("/health")
@@ -103,6 +159,7 @@ APP_HTML = """<!DOCTYPE html>
     <nav>
       <button id="navHome" class="active" onclick="showView('home')">Home</button>
       <button id="navLibrary" onclick="showView('library')">Library</button>
+      <button id="lockBtn" style="display:none;" onclick="lockApp()">Lock</button>
     </nav>
   </header>
 
@@ -460,7 +517,78 @@ APP_HTML = """<!DOCTYPE html>
       }
     });
 
-    loadRecent();
+    async function lockApp() {
+      await fetch("/api/auth/logout", { method: "POST" });
+      window.location.reload();
+    }
+
+    async function initApp() {
+      const authRes = await fetch("/api/auth/status");
+      const authData = await authRes.json();
+      if (authData.password_enabled) {
+        document.getElementById("lockBtn").style.display = "inline-block";
+      }
+      loadRecent();
+    }
+
+    initApp();
+  </script>
+</body>
+</html>
+"""
+
+
+LOCK_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Unlock — My Second Brain</title>
+  <style>
+    :root { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111827; background: #f9fafb; }
+    body { display: flex; align-items: center; justify-content: center; min-height: 90vh; margin: 0; padding: 20px; }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 28px; width: 100%; max-width: 360px; box-shadow: 0 4px 16px rgba(0,0,0,0.04); }
+    h1 { font-size: 1.3rem; margin: 0 0 6px 0; }
+    p { color: #6b7280; font-size: 0.9rem; margin: 0 0 18px 0; }
+    input[type="password"] { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 1rem; margin-bottom: 12px; }
+    button { width: 100%; background: #111827; color: #fff; border: none; padding: 10px 16px; border-radius: 8px; cursor: pointer; font-size: 0.95rem; }
+    button:disabled { opacity: 0.5; }
+    .error { color: #b91c1c; font-size: 0.88rem; margin-top: 10px; display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>My Second Brain</h1>
+    <p>Enter your password to unlock your library.</p>
+    <form id="loginForm">
+      <input type="password" id="pw" placeholder="Password" autofocus required />
+      <button type="submit" id="btn">Unlock</button>
+    </form>
+    <div id="err" class="error"></div>
+  </div>
+  <script>
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("btn");
+      const err = document.getElementById("err");
+      const password = document.getElementById("pw").value;
+      btn.disabled = true;
+      err.style.display = "none";
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Incorrect password.");
+        window.location.reload();
+      } catch (e2) {
+        err.textContent = e2.message;
+        err.style.display = "block";
+        btn.disabled = false;
+      }
+    });
   </script>
 </body>
 </html>
@@ -468,5 +596,9 @@ APP_HTML = """<!DOCTYPE html>
 
 
 @app.get("/", response_class=HTMLResponse)
-def app_ui():
-    return APP_HTML
+def app_ui(request: Request):
+    if is_password_enabled():
+        token = request.cookies.get(AUTH_COOKIE_NAME, "")
+        if not verify_session_token(token):
+            return HTMLResponse(content=LOCK_HTML)
+    return HTMLResponse(content=APP_HTML)
