@@ -1,0 +1,235 @@
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from app.config import settings
+from app.schemas.analysis import VideoAnalysisResult
+
+
+def _get_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(settings.db_path))
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db() -> None:
+    settings.db_path.parent.mkdir(parents=True, exist_ok=True)
+    with _get_conn() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS videos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                video_id TEXT UNIQUE,
+                platform TEXT NOT NULL DEFAULT 'youtube',
+                original_url TEXT,
+                title TEXT NOT NULL,
+                channel_name TEXT,
+                thumbnail_url TEXT,
+                analysis_source TEXT NOT NULL,
+                short_summary TEXT NOT NULL,
+                analysis_json TEXT NOT NULL,
+                searchable_text TEXT NOT NULL,
+                embedding_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(videos)").fetchall()
+        }
+        if "platform" not in cols:
+            conn.execute(
+                "ALTER TABLE videos ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube'"
+            )
+        conn.commit()
+
+
+def _write_compact_text_note(
+    note_key: str,
+    result: VideoAnalysisResult,
+    created_at: str,
+) -> Path:
+    """Write a small, human-readable text summary file for the saved video."""
+    lines = [
+        f"Title: {result.title}",
+        f"Channel: {result.channel_name or 'Unknown'}",
+        f"URL: {result.original_url or 'Local upload'}",
+        f"Saved: {created_at}",
+        "",
+        "SHORT SUMMARY:",
+        result.short_summary,
+        "",
+        "MAIN IDEAS:",
+        *[f"- {idea}" for idea in result.main_ideas],
+        "",
+        "IMPORTANT CONCEPTS:",
+        ", ".join(result.important_concepts),
+        "",
+        "VISUAL DESCRIPTION:",
+        result.visual_description,
+        "",
+        "TIMESTAMPS:",
+        *[f"- [{ts.timestamp}] {ts.description}" for ts in result.useful_timestamps],
+        "",
+        "TAGS:",
+        ", ".join(result.searchable_tags),
+    ]
+    if result.raw_imported_text:
+        lines.extend(["", "ORIGINAL IMPORTED TEXT:", result.raw_imported_text])
+    note_path = settings.notes_dir / f"{note_key}.txt"
+    note_path.write_text("\n".join(lines), encoding="utf-8")
+    return note_path
+
+
+def _row_to_summary(row: sqlite3.Row) -> Dict[str, Any]:
+    analysis = json.loads(row["analysis_json"])
+    return {
+        "id": row["id"],
+        "video_id": row["video_id"],
+        "platform": row["platform"] if "platform" in row.keys() else "youtube",
+        "original_url": row["original_url"],
+        "title": row["title"],
+        "channel_name": row["channel_name"],
+        "thumbnail_url": row["thumbnail_url"],
+        "analysis_source": row["analysis_source"],
+        "short_summary": row["short_summary"],
+        "searchable_tags": analysis.get("searchable_tags", []),
+        "created_at": row["created_at"],
+    }
+
+
+def _row_to_detail(row: sqlite3.Row) -> Dict[str, Any]:
+    analysis = json.loads(row["analysis_json"])
+    analysis["id"] = row["id"]
+    analysis["platform"] = row["platform"] if "platform" in row.keys() else analysis.get("platform", "youtube")
+    analysis["created_at"] = row["created_at"]
+    return analysis
+
+
+def get_video_by_video_id(video_id: str) -> Optional[Dict[str, Any]]:
+    with _get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM videos WHERE video_id = ?", (video_id,)
+        ).fetchone()
+    return _row_to_detail(row) if row else None
+
+
+def get_video_by_id(row_id: int) -> Optional[Dict[str, Any]]:
+    with _get_conn() as conn:
+        row = conn.execute("SELECT * FROM videos WHERE id = ?", (row_id,)).fetchone()
+    return _row_to_detail(row) if row else None
+
+
+def list_videos(limit: int = 100, tag_or_text: Optional[str] = None) -> List[Dict[str, Any]]:
+    with _get_conn() as conn:
+        if tag_or_text and tag_or_text.strip():
+            pattern = f"%{tag_or_text.strip()}%"
+            rows = conn.execute(
+                """
+                SELECT * FROM videos
+                WHERE title LIKE ? OR channel_name LIKE ? OR searchable_text LIKE ?
+                ORDER BY id DESC LIMIT ?
+                """,
+                (pattern, pattern, pattern, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM videos ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+    return [_row_to_summary(r) for r in rows]
+
+
+def save_video(
+    result: VideoAnalysisResult,
+    searchable_text: str,
+    embedding: List[float],
+) -> Dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    analysis_json = result.model_dump_json()
+    embedding_json = json.dumps(embedding)
+
+    with _get_conn() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO videos (
+                video_id, platform, original_url, title, channel_name, thumbnail_url,
+                analysis_source, short_summary, analysis_json,
+                searchable_text, embedding_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                result.video_id,
+                result.platform,
+                result.original_url,
+                result.title,
+                result.channel_name,
+                result.thumbnail_url,
+                result.analysis_source,
+                result.short_summary,
+                analysis_json,
+                searchable_text,
+                embedding_json,
+                now,
+            ),
+        )
+        conn.commit()
+        row_id = cursor.lastrowid
+
+    note_key = result.video_id or f"upload_{row_id}"
+    _write_compact_text_note(note_key, result, now)
+
+    saved = get_video_by_id(row_id)
+    assert saved is not None
+    return saved
+
+
+def delete_video(row_id: int) -> bool:
+    with _get_conn() as conn:
+        row = conn.execute("SELECT video_id FROM videos WHERE id = ?", (row_id,)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM videos WHERE id = ?", (row_id,))
+        conn.commit()
+
+    note_key = row["video_id"] or f"upload_{row_id}"
+    note_path = settings.notes_dir / f"{note_key}.txt"
+    if note_path.exists():
+        try:
+            note_path.unlink()
+        except OSError:
+            pass
+    return True
+
+
+def load_all_for_search() -> List[Dict[str, Any]]:
+    with _get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, video_id, platform, original_url, title, channel_name, thumbnail_url,
+                   short_summary, analysis_json, searchable_text, embedding_json, created_at
+            FROM videos
+            ORDER BY id DESC
+            """
+        ).fetchall()
+    items = []
+    for r in rows:
+        items.append(
+            {
+                "id": r["id"],
+                "video_id": r["video_id"],
+                "platform": r["platform"] if "platform" in r.keys() else "youtube",
+                "original_url": r["original_url"],
+                "title": r["title"],
+                "channel_name": r["channel_name"],
+                "thumbnail_url": r["thumbnail_url"],
+                "short_summary": r["short_summary"],
+                "analysis": json.loads(r["analysis_json"]),
+                "searchable_text": r["searchable_text"],
+                "embedding": json.loads(r["embedding_json"]),
+                "created_at": r["created_at"],
+            }
+        )
+    return items

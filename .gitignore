@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.venv/
+.venv/
+.env
+backend/.env
+
+# Local runtime data
+backend/data/
+*.db
+*.sqlite3
+
+# Node / Next.js (Phase 3+)
+node_modules/
+.next/
+frontend/.env.local
+
+# macOS
+.DS_Store
+
+# Vercel
+.vercel/
