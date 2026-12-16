@@ -14,6 +14,14 @@ class Settings(BaseSettings):
     embedding_model: str = "gemini-embedding-001"
     database_url: str = ""
     app_password: str = ""
+    cron_secret: str = ""
+    capture_token: str = ""
+    ai_provider: str = "gemini"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.1"
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_claims_sub: str = "mailto:admin@example.com"
     max_upload_mb: int = 200
     is_vercel: bool = IS_VERCEL
     tmp_dir: Path = DATA_ROOT / "tmp"

@@ -198,3 +198,115 @@ def semantic_search(query: str, top_k: int = 5) -> List[SearchMatch]:
             )
         )
     return fallback_results
+
+
+def get_related_items(row_id: int, top_k: int = 3, min_score: float = 0.50) -> List[Dict[str, Any]]:
+    """Auto-link related items in the library based on embedding cosine similarity."""
+    saved_items = load_all_for_search()
+    target = next((item for item in saved_items if item["id"] == row_id), None)
+    if not target or not target.get("embedding"):
+        return []
+
+    target_vec = target["embedding"]
+    scored: List[Tuple[float, Dict[str, Any]]] = []
+    for item in saved_items:
+        if item["id"] == row_id:
+            continue
+        score = cosine_similarity(target_vec, item.get("embedding") or [])
+        if score >= min_score:
+            scored.append((score, item))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [
+        {
+            "id": item["id"],
+            "title": item["title"],
+            "platform": item.get("platform", "youtube"),
+            "channel_name": item.get("channel_name"),
+            "original_url": item.get("original_url"),
+            "similarity_score": round(score, 3),
+        }
+        for score, item in scored[:top_k]
+    ]
+
+
+class _ChatCitation(BaseModel):
+    id: int = Field(description="Numeric ID of the cited saved item.")
+    why_cited: str = Field(description="Brief note of what came from this source.")
+
+
+class _ChatRAGOutput(BaseModel):
+    answer: str = Field(description="Direct, grounded answer citing saved items by title.")
+    citations: List[_ChatCitation] = Field(default_factory=list)
+
+
+def chat_with_brain(question: str, top_k: int = 6) -> Dict[str, Any]:
+    """RAG over saved items only, returning an answer with source citations."""
+    cleaned = question.strip()
+    if not cleaned:
+        return {"answer": "", "citations": []}
+
+    saved_items = load_all_for_search()
+    if not saved_items:
+        return {
+            "answer": "Your Second Brain is empty. Save a few videos or notes first.",
+            "citations": [],
+        }
+
+    query_vec = generate_embedding(cleaned)
+    scored: List[Tuple[float, Dict[str, Any]]] = [
+        (cosine_similarity(query_vec, item["embedding"]), item) for item in saved_items
+    ]
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    candidates = scored[:top_k]
+
+    candidate_map: Dict[int, Dict[str, Any]] = {}
+    blocks = []
+    for score, item in candidates:
+        candidate_map[item["id"]] = item
+        blocks.append(
+            f"--- SOURCE ID {item['id']} | Title: {item['title']} | Platform: {item.get('platform', 'youtube')} (sim={score:.3f}) ---\n"
+            f"{item['searchable_text']}"
+        )
+
+    prompt = (
+        "Answer the user's question using ONLY the saved sources below.\n"
+        "RULES:\n"
+        "1. Never use outside knowledge or the open internet.\n"
+        "2. Cite the source titles in your answer.\n"
+        "3. If the saved sources do not contain enough information, state that clearly.\n\n"
+        f"QUESTION: {cleaned}\n\n"
+        + "\n\n".join(blocks)
+    )
+
+    try:
+        client = _get_client()
+        resp = client.models.generate_content(
+            model=settings.gemini_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=_ChatRAGOutput,
+                temperature=0.2,
+            ),
+        )
+        if not resp.text:
+            return {"answer": "Could not generate an answer.", "citations": []}
+        parsed = _ChatRAGOutput.model_validate_json(resp.text)
+        citations = []
+        for cit in parsed.citations:
+            src = candidate_map.get(cit.id)
+            if not src:
+                continue
+            citations.append(
+                {
+                    "id": src["id"],
+                    "title": src["title"],
+                    "platform": src.get("platform", "youtube"),
+                    "original_url": src.get("original_url"),
+                    "why_cited": cit.why_cited,
+                }
+            )
+        return {"answer": parsed.answer, "citations": citations}
+    except Exception as exc:
+        raise RuntimeError(f"Chat request failed: {exc}") from exc

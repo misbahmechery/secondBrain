@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Second Brain" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+  <title>Unlock</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="min-h-screen flex items-center justify-center p-5">
+  <div class="surface-card w-full max-w-sm p-7 animate-in">
+    <form id="loginForm" class="space-y-3.5">
+      <input
+        type="password"
+        id="pw"
+        class="input-dark w-full px-4 py-3 text-sm min-h-[46px]"
+        placeholder="Password"
+        autofocus
+        required
+      />
+      <button type="submit" id="btn" class="btn-accent w-full py-3 px-4 text-sm min-h-[46px]">
+        Unlock
+      </button>
+    </form>
+
+    <div id="err" class="hidden mt-3 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-xl px-3.5 py-2.5"></div>
+  </div>
+
+  <script>
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("btn");
+      const err = document.getElementById("err");
+      const password = document.getElementById("pw").value;
+      btn.disabled = true;
+      err.classList.add("hidden");
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Incorrect password.");
+        window.location.reload();
+      } catch (e2) {
+        err.textContent = e2.message;
+        err.classList.remove("hidden");
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

@@ -193,6 +193,105 @@ def analyze_video_file(video_path: Path) -> VideoAnalysisResult:
 
     except genai_errors.APIError as exc:
         _handle_api_error(exc, is_youtube=False)
+
+
+def analyze_quick_note(raw_text: str, title_hint: Optional[str] = None) -> VideoAnalysisResult:
+    """Structure and auto-tag a quick personal note into the Second Brain schema."""
+    client = _get_client()
+    prompt = (
+        f"{ANALYSIS_PROMPT}\n\n"
+        "The source below is a quick personal note or idea captured by the user. "
+        "Organize it into a concise title, short_summary, main_ideas, important_concepts, "
+        "design_or_engineering_insights (if relevant), and searchable_tags. "
+        "Leave visual_observations and useful_timestamps as [] if not applicable.\n\n"
+        f"--- NOTE ---\n{raw_text.strip()}"
+    )
+    if title_hint:
+        prompt += f"\nTitle hint: '{title_hint}'."
+
+    try:
+        response = client.models.generate_content(
+            model=settings.gemini_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_INSTRUCTION,
+                response_mime_type="application/json",
+                response_schema=GeminiVideoAnalysis,
+                temperature=0.2,
+            ),
+        )
+        if not response.text:
+            raise GeminiAnalysisError("Gemini returned an empty response.")
+        parsed = GeminiVideoAnalysis.model_validate_json(response.text)
+        return VideoAnalysisResult(
+            video_id=None,
+            platform="note",
+            original_url=None,
+            title=title_hint.strip() if title_hint and title_hint.strip() else parsed.inferred_title,
+            channel_name="Personal Note",
+            thumbnail_url=None,
+            analysis_source="quick_note",
+            raw_imported_text=raw_text.strip(),
+            short_summary=parsed.short_summary,
+            main_ideas=parsed.main_ideas,
+            important_concepts=parsed.important_concepts,
+            visual_description=parsed.visual_description or "Text note.",
+            visual_observations=parsed.visual_observations,
+            design_or_engineering_insights=parsed.design_or_engineering_insights,
+            useful_timestamps=parsed.useful_timestamps,
+            searchable_tags=parsed.searchable_tags,
+        )
+    except genai_errors.APIError as exc:
+        _handle_api_error(exc, is_youtube=False)
+
+
+def analyze_voice_note(audio_bytes: bytes, mime_type: str = "audio/webm") -> VideoAnalysisResult:
+    """Transcribe and analyze a voice note directly with Gemini."""
+    client = _get_client()
+    prompt = (
+        f"{ANALYSIS_PROMPT}\n\n"
+        "The source is a recorded voice note. Transcribe the key thoughts accurately into "
+        "short_summary and main_ideas, extract important_concepts and searchable_tags, "
+        "and include the full transcription in visual_description (prefixed with 'Transcript: '). "
+        "Leave visual_observations and useful_timestamps as [] unless specific moments apply."
+    )
+
+    try:
+        response = client.models.generate_content(
+            model=settings.gemini_model,
+            contents=[
+                types.Part.from_bytes(data=audio_bytes, mime_type=mime_type),
+                prompt,
+            ],
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_INSTRUCTION,
+                response_mime_type="application/json",
+                response_schema=GeminiVideoAnalysis,
+                temperature=0.2,
+            ),
+        )
+        if not response.text:
+            raise GeminiAnalysisError("Gemini returned an empty response.")
+        parsed = GeminiVideoAnalysis.model_validate_json(response.text)
+        return VideoAnalysisResult(
+            video_id=None,
+            platform="voice",
+            original_url=None,
+            title=parsed.inferred_title,
+            channel_name="Voice Note",
+            thumbnail_url=None,
+            analysis_source="voice_note",
+            short_summary=parsed.short_summary,
+            main_ideas=parsed.main_ideas,
+            important_concepts=parsed.important_concepts,
+            visual_description=parsed.visual_description,
+            visual_observations=parsed.visual_observations,
+            design_or_engineering_insights=parsed.design_or_engineering_insights,
+            useful_timestamps=parsed.useful_timestamps,
+            searchable_tags=parsed.searchable_tags,
+        )
+    except genai_errors.APIError as exc:
+        _handle_api_error(exc, is_youtube=False)
     finally:
         if uploaded_file is not None and getattr(uploaded_file, "name", None):
             try:
@@ -245,6 +344,105 @@ def analyze_meta_ai_text(
             thumbnail_url=None,
             analysis_source="meta_ai_gemini",
             raw_imported_text=raw_text.strip(),
+            short_summary=parsed.short_summary,
+            main_ideas=parsed.main_ideas,
+            important_concepts=parsed.important_concepts,
+            visual_description=parsed.visual_description,
+            visual_observations=parsed.visual_observations,
+            design_or_engineering_insights=parsed.design_or_engineering_insights,
+            useful_timestamps=parsed.useful_timestamps,
+            searchable_tags=parsed.searchable_tags,
+        )
+    except genai_errors.APIError as exc:
+        _handle_api_error(exc, is_youtube=False)
+
+
+def analyze_quick_note(raw_text: str, title_hint: Optional[str] = None) -> VideoAnalysisResult:
+    """Structure and auto-tag a quick personal note into the Second Brain schema."""
+    client = _get_client()
+    prompt = (
+        f"{ANALYSIS_PROMPT}\n\n"
+        "The source below is a quick personal note or idea captured by the user. "
+        "Organize it into a concise title, short_summary, main_ideas, important_concepts, "
+        "design_or_engineering_insights (if relevant), and searchable_tags. "
+        "Leave visual_observations and useful_timestamps as [] if not applicable.\n\n"
+        f"--- NOTE ---\n{raw_text.strip()}"
+    )
+    if title_hint:
+        prompt += f"\nTitle hint: '{title_hint}'."
+
+    try:
+        response = client.models.generate_content(
+            model=settings.gemini_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_INSTRUCTION,
+                response_mime_type="application/json",
+                response_schema=GeminiVideoAnalysis,
+                temperature=0.2,
+            ),
+        )
+        if not response.text:
+            raise GeminiAnalysisError("Gemini returned an empty response.")
+        parsed = GeminiVideoAnalysis.model_validate_json(response.text)
+        return VideoAnalysisResult(
+            video_id=None,
+            platform="note",
+            original_url=None,
+            title=title_hint.strip() if title_hint and title_hint.strip() else parsed.inferred_title,
+            channel_name="Personal Note",
+            thumbnail_url=None,
+            analysis_source="quick_note",
+            raw_imported_text=raw_text.strip(),
+            short_summary=parsed.short_summary,
+            main_ideas=parsed.main_ideas,
+            important_concepts=parsed.important_concepts,
+            visual_description=parsed.visual_description or "Text note.",
+            visual_observations=parsed.visual_observations,
+            design_or_engineering_insights=parsed.design_or_engineering_insights,
+            useful_timestamps=parsed.useful_timestamps,
+            searchable_tags=parsed.searchable_tags,
+        )
+    except genai_errors.APIError as exc:
+        _handle_api_error(exc, is_youtube=False)
+
+
+def analyze_voice_note(audio_bytes: bytes, mime_type: str = "audio/webm") -> VideoAnalysisResult:
+    """Transcribe and analyze a voice note directly with Gemini."""
+    client = _get_client()
+    prompt = (
+        f"{ANALYSIS_PROMPT}\n\n"
+        "The source is a recorded voice note. Transcribe the key thoughts accurately into "
+        "short_summary and main_ideas, extract important_concepts and searchable_tags, "
+        "and include the full transcription in visual_description (prefixed with 'Transcript: '). "
+        "Leave visual_observations and useful_timestamps as [] unless specific moments apply."
+    )
+
+    try:
+        response = client.models.generate_content(
+            model=settings.gemini_model,
+            contents=[
+                types.Part.from_bytes(data=audio_bytes, mime_type=mime_type),
+                prompt,
+            ],
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_INSTRUCTION,
+                response_mime_type="application/json",
+                response_schema=GeminiVideoAnalysis,
+                temperature=0.2,
+            ),
+        )
+        if not response.text:
+            raise GeminiAnalysisError("Gemini returned an empty response.")
+        parsed = GeminiVideoAnalysis.model_validate_json(response.text)
+        return VideoAnalysisResult(
+            video_id=None,
+            platform="voice",
+            original_url=None,
+            title=parsed.inferred_title,
+            channel_name="Voice Note",
+            thumbnail_url=None,
+            analysis_source="voice_note",
             short_summary=parsed.short_summary,
             main_ideas=parsed.main_ideas,
             important_concepts=parsed.important_concepts,

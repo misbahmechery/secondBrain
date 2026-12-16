@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -49,6 +49,44 @@ def init_db() -> None:
                         analysis_json TEXT NOT NULL,
                         searchable_text TEXT NOT NULL,
                         embedding_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        next_resurface_at TEXT,
+                        resurface_stage INTEGER NOT NULL DEFAULT 0,
+                        resurface_status TEXT NOT NULL DEFAULT 'active',
+                        last_resurfaced_at TEXT
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    ALTER TABLE videos
+                      ADD COLUMN IF NOT EXISTS next_resurface_at TEXT,
+                      ADD COLUMN IF NOT EXISTS resurface_stage INTEGER NOT NULL DEFAULT 0,
+                      ADD COLUMN IF NOT EXISTS resurface_status TEXT NOT NULL DEFAULT 'active',
+                      ADD COLUMN IF NOT EXISTS last_resurfaced_at TEXT
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS weekly_digests (
+                        id SERIAL PRIMARY KEY,
+                        week_start TEXT NOT NULL,
+                        week_end TEXT NOT NULL,
+                        item_count INTEGER NOT NULL,
+                        summary TEXT NOT NULL,
+                        connections_json TEXT NOT NULL,
+                        video_ids_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS push_subscriptions (
+                        id SERIAL PRIMARY KEY,
+                        endpoint TEXT UNIQUE NOT NULL,
+                        p256dh TEXT NOT NULL,
+                        auth TEXT NOT NULL,
                         created_at TEXT NOT NULL
                     )
                     """
@@ -73,7 +111,11 @@ def init_db() -> None:
                 analysis_json TEXT NOT NULL,
                 searchable_text TEXT NOT NULL,
                 embedding_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                next_resurface_at TEXT,
+                resurface_stage INTEGER NOT NULL DEFAULT 0,
+                resurface_status TEXT NOT NULL DEFAULT 'active',
+                last_resurfaced_at TEXT
             )
             """
         )
@@ -85,6 +127,43 @@ def init_db() -> None:
             conn.execute(
                 "ALTER TABLE videos ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube'"
             )
+        if "next_resurface_at" not in cols:
+            conn.execute("ALTER TABLE videos ADD COLUMN next_resurface_at TEXT")
+        if "resurface_stage" not in cols:
+            conn.execute(
+                "ALTER TABLE videos ADD COLUMN resurface_stage INTEGER NOT NULL DEFAULT 0"
+            )
+        if "resurface_status" not in cols:
+            conn.execute(
+                "ALTER TABLE videos ADD COLUMN resurface_status TEXT NOT NULL DEFAULT 'active'"
+            )
+        if "last_resurfaced_at" not in cols:
+            conn.execute("ALTER TABLE videos ADD COLUMN last_resurfaced_at TEXT")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS weekly_digests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                week_start TEXT NOT NULL,
+                week_end TEXT NOT NULL,
+                item_count INTEGER NOT NULL,
+                summary TEXT NOT NULL,
+                connections_json TEXT NOT NULL,
+                video_ids_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS push_subscriptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                endpoint TEXT UNIQUE NOT NULL,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
         conn.commit()
 
 
@@ -227,7 +306,9 @@ def save_video(
     searchable_text: str,
     embedding: List[float],
 ) -> Dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
+    next_resurface = (now_dt + timedelta(days=1)).isoformat()
     analysis_json = result.model_dump_json()
     embedding_json = json.dumps(embedding)
 
@@ -239,8 +320,9 @@ def save_video(
                     INSERT INTO videos (
                         video_id, platform, original_url, title, channel_name, thumbnail_url,
                         analysis_source, short_summary, analysis_json,
-                        searchable_text, embedding_json, created_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        searchable_text, embedding_json, created_at,
+                        next_resurface_at, resurface_stage, resurface_status
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING id
                     """,
                     (
@@ -256,6 +338,9 @@ def save_video(
                         searchable_text,
                         embedding_json,
                         now,
+                        next_resurface,
+                        0,
+                        "active",
                     ),
                 )
                 row_id = cur.fetchone()["id"]
@@ -267,8 +352,9 @@ def save_video(
                 INSERT INTO videos (
                     video_id, platform, original_url, title, channel_name, thumbnail_url,
                     analysis_source, short_summary, analysis_json,
-                    searchable_text, embedding_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    searchable_text, embedding_json, created_at,
+                    next_resurface_at, resurface_stage, resurface_status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     result.video_id,
@@ -283,6 +369,9 @@ def save_video(
                     searchable_text,
                     embedding_json,
                     now,
+                    next_resurface,
+                    0,
+                    "active",
                 ),
             )
             conn.commit()
@@ -365,3 +454,280 @@ def load_all_for_search() -> List[Dict[str, Any]]:
             }
         )
     return items
+
+
+def backfill_missing_resurface_dates(now_iso: str) -> int:
+    if _use_postgres():
+        with _get_pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE videos
+                    SET next_resurface_at = %s
+                    WHERE next_resurface_at IS NULL AND resurface_status = 'active'
+                    """,
+                    (now_iso,),
+                )
+                updated = cur.rowcount
+            conn.commit()
+        return updated
+
+    with _get_sqlite_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE videos
+            SET next_resurface_at = ?
+            WHERE next_resurface_at IS NULL AND resurface_status = 'active'
+            """,
+            (now_iso,),
+        )
+        conn.commit()
+        return cur.rowcount
+
+
+def get_due_resurface_videos(now_iso: str, limit: int = 3) -> List[Dict[str, Any]]:
+    if _use_postgres():
+        with _get_pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT * FROM videos
+                    WHERE resurface_status = 'active'
+                      AND (next_resurface_at IS NULL OR next_resurface_at <= %s)
+                    ORDER BY COALESCE(next_resurface_at, created_at) ASC
+                    LIMIT %s
+                    """,
+                    (now_iso, limit),
+                )
+                rows = cur.fetchall()
+    else:
+        with _get_sqlite_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM videos
+                WHERE resurface_status = 'active'
+                  AND (next_resurface_at IS NULL OR next_resurface_at <= ?)
+                ORDER BY COALESCE(next_resurface_at, created_at) ASC
+                LIMIT ?
+                """,
+                (now_iso, limit),
+            ).fetchall()
+
+    items = []
+    for r in rows:
+        detail = _row_to_detail(r)
+        detail["resurface_stage"] = r["resurface_stage"] if "resurface_stage" in r.keys() else 0
+        detail["resurface_status"] = r["resurface_status"] if "resurface_status" in r.keys() else "active"
+        detail["next_resurface_at"] = r["next_resurface_at"] if "next_resurface_at" in r.keys() else None
+        items.append(detail)
+    return items
+
+
+def get_resurface_row(row_id: int) -> Optional[Dict[str, Any]]:
+    if _use_postgres():
+        with _get_pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, resurface_stage, resurface_status FROM videos WHERE id = %s",
+                    (row_id,),
+                )
+                row = cur.fetchone()
+        return dict(row) if row else None
+
+    with _get_sqlite_conn() as conn:
+        row = conn.execute(
+            "SELECT id, resurface_stage, resurface_status FROM videos WHERE id = ?",
+            (row_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def update_resurface_schedule(
+    row_id: int,
+    next_resurface_at: Optional[str],
+    stage: int,
+    status: str,
+    last_resurfaced_at: str,
+) -> None:
+    if _use_postgres():
+        with _get_pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE videos
+                    SET next_resurface_at = %s,
+                        resurface_stage = %s,
+                        resurface_status = %s,
+                        last_resurfaced_at = %s
+                    WHERE id = %s
+                    """,
+                    (next_resurface_at, stage, status, last_resurfaced_at, row_id),
+                )
+            conn.commit()
+        return
+
+    with _get_sqlite_conn() as conn:
+        conn.execute(
+            """
+            UPDATE videos
+            SET next_resurface_at = ?,
+                resurface_stage = ?,
+                resurface_status = ?,
+                last_resurfaced_at = ?
+            WHERE id = ?
+            """,
+            (next_resurface_at, stage, status, last_resurfaced_at, row_id),
+        )
+        conn.commit()
+
+
+def load_videos_since(since_iso: str) -> List[Dict[str, Any]]:
+    if _use_postgres():
+        with _get_pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM videos WHERE created_at >= %s ORDER BY id DESC",
+                    (since_iso,),
+                )
+                rows = cur.fetchall()
+    else:
+        with _get_sqlite_conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM videos WHERE created_at >= ? ORDER BY id DESC",
+                (since_iso,),
+            ).fetchall()
+    return [_row_to_detail(r) for r in rows]
+
+
+def save_weekly_digest(
+    week_start: str,
+    week_end: str,
+    item_count: int,
+    summary: str,
+    connections: List[str],
+    video_ids: List[int],
+) -> Dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    connections_json = json.dumps(connections)
+    video_ids_json = json.dumps(video_ids)
+
+    if _use_postgres():
+        with _get_pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO weekly_digests (
+                        week_start, week_end, item_count, summary,
+                        connections_json, video_ids_json, created_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (week_start, week_end, item_count, summary, connections_json, video_ids_json, now),
+                )
+                digest_id = cur.fetchone()["id"]
+            conn.commit()
+    else:
+        with _get_sqlite_conn() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO weekly_digests (
+                    week_start, week_end, item_count, summary,
+                    connections_json, video_ids_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (week_start, week_end, item_count, summary, connections_json, video_ids_json, now),
+            )
+            conn.commit()
+            digest_id = cur.lastrowid
+
+    return {
+        "id": digest_id,
+        "week_start": week_start,
+        "week_end": week_end,
+        "item_count": item_count,
+        "summary": summary,
+        "connections": connections,
+        "video_ids": video_ids,
+        "created_at": now,
+    }
+
+
+def get_latest_weekly_digest() -> Optional[Dict[str, Any]]:
+    if _use_postgres():
+        with _get_pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM weekly_digests ORDER BY id DESC LIMIT 1")
+                row = cur.fetchone()
+    else:
+        with _get_sqlite_conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM weekly_digests ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+
+    if not row:
+        return None
+    return {
+        "id": row["id"],
+        "week_start": row["week_start"],
+        "week_end": row["week_end"],
+        "item_count": row["item_count"],
+        "summary": row["summary"],
+        "connections": json.loads(row["connections_json"]),
+        "video_ids": json.loads(row["video_ids_json"]),
+        "created_at": row["created_at"],
+    }
+
+
+def save_push_subscription(endpoint: str, p256dh: str, auth: str) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    if _use_postgres():
+        with _get_pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (endpoint) DO UPDATE
+                    SET p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth
+                    """,
+                    (endpoint, p256dh, auth, now),
+                )
+            conn.commit()
+        return
+
+    with _get_sqlite_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth
+            """,
+            (endpoint, p256dh, auth, now),
+        )
+        conn.commit()
+
+
+def delete_push_subscription(endpoint: str) -> None:
+    if _use_postgres():
+        with _get_pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM push_subscriptions WHERE endpoint = %s", (endpoint,))
+            conn.commit()
+        return
+
+    with _get_sqlite_conn() as conn:
+        conn.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
+        conn.commit()
+
+
+def list_push_subscriptions() -> List[Dict[str, str]]:
+    if _use_postgres():
+        with _get_pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT endpoint, p256dh, auth FROM push_subscriptions")
+                rows = cur.fetchall()
+        return [dict(r) for r in rows]
+
+    with _get_sqlite_conn() as conn:
+        rows = conn.execute("SELECT endpoint, p256dh, auth FROM push_subscriptions").fetchall()
+    return [dict(r) for r in rows]
