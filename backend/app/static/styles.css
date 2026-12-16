@@ -18,10 +18,18 @@ html, body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   letter-spacing: -0.015em;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* Prevent iOS Safari auto-zoom on focus (requires >= 16px) */
+input, textarea, select {
+  font-size: 16px !important;
 }
 
 .apple-glass {
-  background-color: rgba(0, 0, 0, 0.82);
+  background-color: rgba(0, 0, 0, 0.86);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
 }
@@ -54,7 +62,7 @@ html, body {
 .btn-accent {
   background-color: var(--btn-primary);
   color: var(--btn-primary-text);
-  border-radius: 12px;
+  border-radius: 14px;
   font-weight: 500;
   transition: background-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
 }
@@ -76,7 +84,7 @@ html, body {
   background-color: var(--surface-elevated);
   border: 1px solid var(--border);
   color: #D4D4D8;
-  border-radius: 12px;
+  border-radius: 14px;
   transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
@@ -109,9 +117,13 @@ html, body {
   background: linear-gradient(90deg, #0D0D0F 25%, #18181B 50%, #0D0D0F 75%);
   background-size: 200% 100%;
   animation: shimmer 1.4s infinite linear;
-  border-radius: 12px;
+  border-radius: 14px;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top);
 }
 
 .safe-bottom {
-  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }

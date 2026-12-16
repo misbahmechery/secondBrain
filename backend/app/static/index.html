@@ -18,26 +18,27 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body class="min-h-screen pb-24 sm:pb-12">
-  <!-- TOP NAVIGATION (Right-aligned, no brand text) -->
-  <header class="sticky top-0 z-30 apple-glass border-b border-white/[0.07]">
-    <div class="max-w-4xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-end gap-1.5">
+  <!-- TOP NAVIGATION (Right-aligned, safe-top for iPhone 14 Pro Dynamic Island) -->
+  <header class="sticky top-0 z-30 apple-glass border-b border-white/[0.07] safe-top">
+    <div class="max-w-4xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-end gap-2">
       <button
         type="button"
         onclick="openCommandBar()"
-        class="btn-ghost px-3 py-1.5 min-h-[36px] text-xs flex items-center gap-2 text-zinc-400"
+        aria-label="Search"
+        class="btn-ghost px-3 py-2 min-h-[40px] text-xs flex items-center gap-2 text-zinc-400"
       >
-        <i data-lucide="search" class="w-3.5 h-3.5"></i>
+        <i data-lucide="search" class="w-4 h-4"></i>
         <kbd class="hidden sm:inline text-[11px] text-zinc-500">⌘K</kbd>
       </button>
 
       <nav class="hidden sm:flex items-center gap-1">
-        <button id="navHome" type="button" onclick="showView('home')" class="px-3 py-1.5 min-h-[36px] rounded-xl text-sm font-medium transition-colors">
+        <button id="navHome" type="button" onclick="showView('home')" class="px-3 py-1.5 min-h-[38px] rounded-xl text-sm font-medium transition-colors">
           Home
         </button>
-        <button id="navProactive" type="button" onclick="showView('proactive')" class="px-3 py-1.5 min-h-[36px] rounded-xl text-sm font-medium transition-colors">
+        <button id="navProactive" type="button" onclick="showView('proactive')" class="px-3 py-1.5 min-h-[38px] rounded-xl text-sm font-medium transition-colors">
           Proactive
         </button>
-        <button id="navLibrary" type="button" onclick="showView('library')" class="px-3 py-1.5 min-h-[36px] rounded-xl text-sm font-medium transition-colors">
+        <button id="navLibrary" type="button" onclick="showView('library')" class="px-3 py-1.5 min-h-[38px] rounded-xl text-sm font-medium transition-colors">
           Library
         </button>
       </nav>
@@ -46,14 +47,14 @@
         id="lockBtn"
         type="button"
         onclick="lockApp()"
-        class="hidden btn-ghost px-3 py-1.5 min-h-[36px] text-xs font-medium"
+        class="hidden btn-ghost px-3.5 py-2 min-h-[40px] text-xs font-medium"
       >
         Lock
       </button>
     </div>
   </header>
 
-  <main class="max-w-4xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 space-y-5">
+  <main class="max-w-4xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-5">
     <!-- HOME VIEW -->
     <section id="viewHome" class="space-y-5 animate-in">
       <!-- Search -->
@@ -99,16 +100,18 @@
             <input type="url" id="igUrlInput" class="input-dark w-full px-4 py-2.5 text-sm min-h-[44px]" placeholder="https://www.instagram.com/reel/..." />
           </div>
 
-          <div class="flex flex-wrap items-center gap-2.5">
-            <button type="submit" id="saveBtn" class="btn-accent px-5 py-2.5 min-h-[44px] text-sm flex-1 sm:flex-none">
+          <div class="space-y-2.5">
+            <button type="submit" id="saveBtn" class="btn-accent w-full sm:w-auto px-6 py-3 min-h-[48px] text-sm">
               Analyze &amp; Save
             </button>
-            <button type="button" id="saveNoteBtn" onclick="saveAsQuickNote()" class="btn-ghost px-4 py-2.5 min-h-[44px] text-sm">Save Note</button>
-            <button type="button" id="voiceBtn" onclick="toggleVoiceRecord()" class="btn-ghost px-4 py-2.5 min-h-[44px] text-sm flex items-center gap-1.5">
-              <i data-lucide="mic" class="w-3.5 h-3.5"></i>
-              <span id="voiceBtnLabel">Voice</span>
-            </button>
-            <button type="button" onclick="clearSaveBox()" class="btn-ghost px-4 py-2.5 min-h-[44px] text-sm">Clear</button>
+            <div class="grid grid-cols-3 sm:flex gap-2">
+              <button type="button" id="saveNoteBtn" onclick="saveAsQuickNote()" class="btn-ghost px-3 py-2.5 min-h-[44px] text-xs sm:text-sm">Note</button>
+              <button type="button" id="voiceBtn" onclick="toggleVoiceRecord()" class="btn-ghost px-3 py-2.5 min-h-[44px] text-xs sm:text-sm flex items-center justify-center gap-1.5">
+                <i data-lucide="mic" class="w-3.5 h-3.5"></i>
+                <span id="voiceBtnLabel">Voice</span>
+              </button>
+              <button type="button" onclick="clearSaveBox()" class="btn-ghost px-3 py-2.5 min-h-[44px] text-xs sm:text-sm">Clear</button>
+            </div>
           </div>
         </form>
 

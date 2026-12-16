@@ -130,7 +130,20 @@ async function loadLibrary() {
 
 function renderAnalysisBody(d) {
   const obsHtml = (d.visual_observations || []).length
-    ? `<div class="overflow-x-auto"><table class="w-full text-left text-xs sm:text-sm border-collapse">
+    ? `<div class="sm:hidden space-y-2.5">` +
+      d.visual_observations
+        .map(
+          (o) => `
+          <div class="p-3.5 rounded-2xl bg-[#0D0D0F] border border-white/[0.06] space-y-1.5 text-xs">
+            ${o.timestamp ? `<div class="font-mono text-zinc-400">${esc(o.timestamp)}</div>` : ""}
+            <div class="text-zinc-200">${esc(o.observed_fact)}</div>
+            ${o.interpretation ? `<div class="text-zinc-400">${esc(o.interpretation)}</div>` : ""}
+            ${o.uncertainty_note ? `<div class="text-zinc-500">${esc(o.uncertainty_note)}</div>` : ""}
+          </div>`
+        )
+        .join("") +
+      `</div>
+      <div class="hidden sm:block overflow-x-auto"><table class="w-full text-left text-sm border-collapse">
         <thead><tr class="border-b border-white/[0.08] text-zinc-400">
           <th class="py-2 pr-3 font-medium">Time</th>
           <th class="py-2 pr-3 font-medium">Observed Fact</th>
